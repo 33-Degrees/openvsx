@@ -30,6 +30,7 @@ import org.eclipse.openvsx.json.PersistedLogJson;
 import org.eclipse.openvsx.json.ResultJson;
 import org.eclipse.openvsx.json.StatsJson;
 import org.eclipse.openvsx.json.TargetPlatformVersionJson;
+import org.eclipse.openvsx.json.UserAdminJson;
 import org.eclipse.openvsx.json.UserPublishInfoJson;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.search.SearchUtilService;
@@ -160,6 +161,24 @@ public class AdminAPI {
             return ResponseEntity.ok(json);
         } catch (ErrorResultException exc) {
             return exc.toResponseEntity(StatsJson.class);
+        }
+    }
+
+    @GetMapping(
+        path = "/admin/users",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<Page<UserAdminJson>> getUsers(
+            Pageable pageable,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "role", required = false) String role
+    ) {
+        try {
+            admins.checkAdminUser();
+            return ResponseEntity.ok(admins.searchUsers(search, role, pageable));
+        } catch (ErrorResultException exc) {
+            var status = exc.getStatus() != null ? exc.getStatus() : HttpStatus.BAD_REQUEST;
+            throw new ResponseStatusException(status);
         }
     }
 
@@ -370,6 +389,23 @@ public class AdminAPI {
             var result = admins.deleteReview(namespace, extension, loginName, provider);
             logs.logAction(adminUser, result);
             return ResponseEntity.ok(result);
+        } catch (ErrorResultException exc) {
+            return exc.toResponseEntity();
+        }
+    }
+
+    @PostMapping(
+        path = "/admin/user/{provider}/{loginName}/role",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<ResultJson> updateUserRole(
+            @PathVariable String provider,
+            @PathVariable String loginName,
+            @RequestParam(required = false) String role
+    ) {
+        try {
+            var adminUser = admins.checkAdminUser();
+            return ResponseEntity.ok(admins.updateUserRole(provider, loginName, role, adminUser));
         } catch (ErrorResultException exc) {
             return exc.toResponseEntity();
         }
