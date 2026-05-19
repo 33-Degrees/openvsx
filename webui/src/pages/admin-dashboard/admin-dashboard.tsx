@@ -50,7 +50,7 @@ const UsageStatsView = lazy(() => import('./usage-stats/usage-stats').then(m => 
 const navConfig: NavEntry[] = [
     { path: AdminDashboardRoutes.NAMESPACE_ADMIN, name: 'Namespaces', icon: <AssignmentIndIcon />, description: 'Manage user roles and create new namespaces' },
     { path: AdminDashboardRoutes.EXTENSION_ADMIN, name: 'Extensions', icon: <ExtensionSharpIcon />, description: 'Search for extensions and remove certain versions' },
-    { path: AdminDashboardRoutes.PUBLISHER_ADMIN, name: 'Publisher', icon: <PersonIcon />, description: 'Search for publishers and revoke their contributions' },
+    { path: AdminDashboardRoutes.PUBLISHER_ADMIN, name: 'Publisher', icon: <PersonIcon />, description: 'Search for publishers, update roles, and revoke their contributions' },
     { path: AdminDashboardRoutes.SCANS_ADMIN, name: 'Scans', icon: <SecurityIcon />, description: 'View security scan results and manage quarantined extensions' },
     {
         name: 'Rate Limiting',
@@ -126,6 +126,7 @@ export const AdminDashboard: FunctionComponent<AdminDashboardProps> = props => {
                             <Suspense fallback={null}>
                                 <Routes>
                                     <Route path='/namespaces' element={<NamespaceAdmin/>} />
+                                    <Route path='/namespaces/:namespace' element={<NamespaceAdmin/>} />
                                     <Route path='/extensions' element={<ExtensionAdmin/>} />
                                     <Route path='/extensions/:namespace/:extension' element={<ExtensionAdmin/>} />
                                     <Route path='/publisher' element={<PublisherAdmin/>} />

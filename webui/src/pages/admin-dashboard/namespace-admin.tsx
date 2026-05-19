@@ -10,15 +10,19 @@
 
 import { FunctionComponent, useState, useContext, useEffect, useRef, ReactNode } from 'react';
 import { Typography, Box } from '@mui/material';
+import { useParams, useNavigate } from 'react-router-dom';
 import { NamespaceDetail, NamespaceDetailConfigContext } from '../user/user-settings-namespace-detail';
 import { ButtonWithProgress } from '../../components/button-with-progress';
 import { Namespace, isError } from '../../extension-registry-types';
 import { MainContext } from '../../context';
 import { StyledInput } from './namespace-input';
 import { SearchListContainer } from './search-list-container';
+import { AdminDashboardRoutes } from './admin-dashboard-routes';
 
 export const NamespaceAdmin: FunctionComponent = props => {
     const { pageSettings, service, user, handleError } = useContext(MainContext);
+    const { namespace: nsParam } = useParams<{ namespace?: string }>();
+    const navigate = useNavigate();
 
     const [loading, setLoading] = useState(false);
     const [currentNamespace, setCurrentNamespace] = useState<Namespace | undefined>();
@@ -39,6 +43,7 @@ export const NamespaceAdmin: FunctionComponent = props => {
         if (!namespaceName) {
             setCurrentNamespace(undefined);
             setNotFound('');
+            navigate(AdminDashboardRoutes.NAMESPACE_ADMIN, { replace: true });
             return;
         }
         try {
@@ -50,6 +55,7 @@ export const NamespaceAdmin: FunctionComponent = props => {
             setCurrentNamespace(namespace);
             setNotFound('');
             setLoading(false);
+            navigate(`${AdminDashboardRoutes.NAMESPACE_ADMIN}/${encodeURIComponent(namespaceName)}`, { replace: true });
         } catch (err) {
             if (err && err.status === 404) {
                 setNotFound(namespaceName);
@@ -61,10 +67,18 @@ export const NamespaceAdmin: FunctionComponent = props => {
         }
     };
 
-    const [inputValue, setInputValue] = useState('');
+    const [inputValue, setInputValue] = useState(nsParam ?? '');
     const onChangeInput = (name: string) => {
         setInputValue(name);
     };
+
+    // Auto-fetch namespace from path param
+    useEffect(() => {
+        if (nsParam) {
+            setInputValue(nsParam);
+            void fetchNamespace(nsParam);
+        }
+    }, [nsParam]);
 
     const [creating, setCreating] = useState(false);
     const onCreate = async () => {
@@ -109,7 +123,7 @@ export const NamespaceAdmin: FunctionComponent = props => {
 
     return <SearchListContainer
         searchContainer={
-            [<StyledInput key='nsi' placeholder='Namespace' onSubmit={fetchNamespace} onChange={onChangeInput} />]
+            [<StyledInput key='nsi' placeholder='Namespace' value={inputValue} onSubmit={fetchNamespace} onChange={onChangeInput} />]
         }
         listContainer={listContainer}
         loading={loading}
