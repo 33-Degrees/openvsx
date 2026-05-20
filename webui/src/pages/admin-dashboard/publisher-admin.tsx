@@ -8,7 +8,7 @@
  * SPDX-License-Identifier: EPL-2.0
  ********************************************************************************/
 
-import { FunctionComponent, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { FunctionComponent, createContext, useContext, useMemo, useRef, useState } from 'react';
 import {
     Accordion,
     AccordionDetails,
@@ -41,20 +41,20 @@ import FolderSharedIcon from '@mui/icons-material/FolderShared';
 import BusinessIcon from '@mui/icons-material/Business';
 import { useParams, useNavigate, Link as RouterLink } from 'react-router-dom';
 import { ButtonWithProgress } from '../../components/button-with-progress';
-import { AdminUser as UserRelationships, isError, PublisherInfo } from '../../extension-registry-types';
+import { AdminUser as UserRelationships, isError } from '../../extension-registry-types';
 import { ErrorResponse } from '../../server-request';
-import { ExtensionRegistryService } from '../../extension-registry-service';
 import { MainContext } from '../../context';
 import { PublisherDetails } from './publisher-details';
 import { StyledInput } from './namespace-input';
 import { SearchListContainer } from './search-list-container';
 import { handleError as formatError } from '../../utils';
 import { AdminDashboardRoutes } from './admin-dashboard-routes';
+import { useDebouncedCallback } from '../../hooks/use-debounced-callback';
+import { usePublisherInfo, usePublisherList } from '../../hooks/publisher-admin';
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const UpdateContext = createContext({ handleUpdate: () => { } });
 
-const DEBOUNCE_MS = 300;
 const PAGE_SIZE = 25;
 
 const ROLE_FILTER_OPTIONS = [
@@ -72,8 +72,6 @@ const ROLE_EDITOR_OPTIONS: { value: Role; label: string }[] = [
     { value: 'privileged', label: 'Privileged' },
 ];
 
-type ReportError = (err: Error | Partial<ErrorResponse>) => void;
-
 const getUserKey = (entry: UserRelationships) => `${entry.user.provider}/${entry.user.loginName}`;
 
 const providerIcon = (provider: string | undefined) =>
@@ -89,91 +87,6 @@ function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
         el = el.parentElement;
     }
     return null;
-}
-
-function usePublisherDetail(
-    entry: UserRelationships | undefined,
-    service: ExtensionRegistryService,
-    reportError: ReportError,
-    onRoleMutate: (provider: string, loginName: string, newRole: Role) => string | undefined,
-    onRoleRollback: (provider: string, loginName: string, previousRole: string | undefined) => void,
-) {
-    const [publisherInfo, setPublisherInfo] = useState<PublisherInfo | undefined>();
-    const [publisherLoading, setPublisherLoading] = useState(false);
-    const [publisherError, setPublisherError] = useState<string | null>(null);
-    const [roleDraft, setRoleDraft] = useState<Role>('none');
-    const [savingRole, setSavingRole] = useState(false);
-
-    const entryProvider = entry?.user.provider;
-    const entryLoginName = entry?.user.loginName ?? '';
-    const entryKey = entry ? `${entryProvider}/${entryLoginName}` : '';
-
-    useEffect(() => {
-        if (!entry) {
-            setPublisherInfo(undefined);
-            setPublisherError(null);
-            setRoleDraft('none');
-            return;
-        }
-
-        setRoleDraft((entry.user.role as 'admin' | 'privileged') ?? 'none');
-        const abortController = new AbortController();
-
-        const load = async () => {
-            try {
-                setPublisherLoading(true);
-                setPublisherError(null);
-                const info = await service.admin.getPublisherInfo(abortController, entryProvider!, entryLoginName);
-                setPublisherInfo(info);
-            } catch (err) {
-                if (!abortController.signal.aborted) {
-                    reportError(err as Error | Partial<ErrorResponse>);
-                    setPublisherError(formatError(err as Error | Partial<ErrorResponse>));
-                    setPublisherInfo(undefined);
-                }
-            } finally {
-                if (!abortController.signal.aborted) setPublisherLoading(false);
-            }
-        };
-
-        void load();
-        return () => abortController.abort();
-    }, [entryKey, service, reportError]);
-
-    const handleRoleSave = useCallback(async () => {
-        if (!entry || roleDraft === (entry.user.role ?? 'none')) return;
-
-        const provider = entry.user.provider;
-        if (!provider) return;
-        const loginName = entry.user.loginName;
-        const previousRole = onRoleMutate(provider, loginName, roleDraft);
-
-        try {
-            setSavingRole(true);
-            const result = await service.admin.updateUserRole(new AbortController(), provider, loginName, roleDraft);
-            if (isError(result)) throw result;
-        } catch (err) {
-            onRoleRollback(provider, loginName, previousRole);
-            setRoleDraft((previousRole as 'admin' | 'privileged') ?? 'none');
-            reportError(err as Error | Partial<ErrorResponse>);
-            setPublisherError(formatError(err as Error | Partial<ErrorResponse>));
-        } finally {
-            setSavingRole(false);
-        }
-    }, [entry, roleDraft, service, reportError, onRoleMutate, onRoleRollback]);
-
-    return {
-        publisherInfo,
-        publisherLoading,
-        publisherError,
-        roleDraft,
-        setRoleDraft,
-        saveRole: useCallback(() => {
- void handleRoleSave();
-}, [handleRoleSave]),
-        savingRole,
-        clearError: useCallback(() => setPublisherError(null), []),
-    };
 }
 
 const FiltersPopover: FunctionComponent<{
@@ -227,63 +140,66 @@ const RoleEditor: FunctionComponent<{
     </Stack>
 );
 
+const PublisherDetailsSection: FunctionComponent<{ provider: string | undefined; loginName: string }> = ({
+    provider, loginName,
+}) => {
+    const { data, isLoading, error, clearError } = usePublisherInfo({ provider, loginName });
+    return (
+        <>
+            <Divider sx={{ my: 2 }} />
+            {error && <Alert severity='error' sx={{ mb: 2 }} onClose={clearError}>{error}</Alert>}
+            {isLoading && (
+                <Box sx={{ display: 'flex', justifyContent: 'center', py: 3 }}>
+                    <CircularProgress size={24} />
+                </Box>
+            )}
+            {data && <PublisherDetails publisherInfo={data} />}
+        </>
+    );
+};
+
 interface UserListItemProps {
     entry: UserRelationships;
     index: number;
     expanded: boolean;
-    onToggle: (userKey: string, loginName: string, isExpanded: boolean) => void;
-    onLoadingChange: (loading: boolean) => void;
-    onRoleMutate: (provider: string, loginName: string, newRole: Role) => string | undefined;
-    onRoleRollback: (provider: string, loginName: string, previousRole: string | undefined) => void;
+    onToggle: (loginName: string, isExpanded: boolean) => void;
 }
 
 const UserListItem: FunctionComponent<UserListItemProps> = ({
-    entry, index, expanded, onToggle, onLoadingChange, onRoleMutate, onRoleRollback,
+    entry, index, expanded, onToggle,
 }) => {
     const { user } = entry;
-    const userKey = getUserKey(entry);
     const { service, handleError: reportError, user: currentUser } = useContext(MainContext);
-    const [pendingExpand, setPendingExpand] = useState(false);
+    const { handleUpdate } = useContext(UpdateContext);
     const isCurrentUser = currentUser?.loginName === user.loginName
         && currentUser?.provider === user.provider;
 
-    const {
-        publisherInfo, publisherLoading, publisherError,
-        roleDraft, setRoleDraft, saveRole, savingRole,
-        clearError,
-    } = usePublisherDetail(
-        expanded || pendingExpand ? entry : undefined,
-        service, reportError, onRoleMutate, onRoleRollback,
-    );
+    const [roleDraft, setRoleDraft] = useState<Role>(() => (user.role as Role) ?? 'none');
+    const [savingRole, setSavingRole] = useState(false);
+    const [saveError, setSaveError] = useState<string | null>(null);
 
-    useEffect(() => {
- onLoadingChange(pendingExpand);
-}, [pendingExpand, onLoadingChange]);
-
-    useEffect(() => {
-        if (pendingExpand && !publisherLoading && (publisherInfo || publisherError)) {
-            setPendingExpand(false);
-            onToggle(userKey, user.loginName, true);
+    const handleSaveRole = async () => {
+        if (roleDraft === (user.role ?? 'none')) return;
+        const provider = user.provider;
+        if (!provider) return;
+        try {
+            setSavingRole(true);
+            setSaveError(null);
+            const result = await service.admin.updateUserRole(new AbortController(), provider, user.loginName, roleDraft);
+            if (isError(result)) throw result;
+            handleUpdate();
+        } catch (err) {
+            reportError(err as Error | Partial<ErrorResponse>);
+            setSaveError(formatError(err as Error | Partial<ErrorResponse>));
+        } finally {
+            setSavingRole(false);
         }
-    }, [pendingExpand, publisherLoading, publisherInfo, publisherError, onToggle, userKey, user.loginName]);
-
-    const handleChange = useCallback((_: unknown, isExpanded: boolean) => {
-        if (isExpanded) {
-            if (publisherInfo) {
-                onToggle(userKey, user.loginName, true);
-            } else {
-                setPendingExpand(true);
-            }
-        } else {
-            setPendingExpand(false);
-            onToggle(userKey, user.loginName, false);
-        }
-    }, [publisherInfo, onToggle, userKey, user.loginName]);
+    };
 
     return (
         <Accordion
             expanded={expanded}
-            onChange={handleChange}
+            onChange={(_, isExpanded) => onToggle(user.loginName, isExpanded)}
             disableGutters
             elevation={0}
             slotProps={{ transition: { unmountOnExit: true } }}
@@ -312,62 +228,57 @@ const UserListItem: FunctionComponent<UserListItemProps> = ({
                 </Stack>
             </AccordionSummary>
             <AccordionDetails sx={{ pt: 0, px: 0 }}>
-                {publisherError && <Alert severity='error' sx={{ mb: 2 }} onClose={clearError}>{publisherError}</Alert>}
-                {publisherInfo && (
-                    <>
-                        <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-                            <RoleEditor roleDraft={roleDraft} onChange={setRoleDraft} onSave={saveRole} saving={savingRole} />
-                            {entry.namespaces.length > 0 && (
-                                <Stack spacing={1} sx={{ minWidth: 150 }}>
-                                    <Stack direction='row' spacing={0.5} alignItems='center'>
-                                        <FolderSharedIcon fontSize='small' color='action' />
-                                        <Typography variant='subtitle2'>Namespaces</Typography>
-                                    </Stack>
-                                    <Stack direction='row' spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
-                                        {entry.namespaces.map(ns => (
-                                            <Chip key={ns.name} label={ns.name} size='small'
+                {saveError && <Alert severity='error' sx={{ mb: 2 }} onClose={() => setSaveError(null)}>{saveError}</Alert>}
+                <Box sx={{ display: 'flex', gap: 3, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+                    <RoleEditor roleDraft={roleDraft} onChange={setRoleDraft} onSave={() => void handleSaveRole()} saving={savingRole} />
+                    {entry.namespaces.length > 0 && (
+                        <Stack spacing={1} sx={{ minWidth: 150 }}>
+                            <Stack direction='row' spacing={0.5} alignItems='center'>
+                                <FolderSharedIcon fontSize='small' color='action' />
+                                <Typography variant='subtitle2'>Namespaces</Typography>
+                            </Stack>
+                            <Stack direction='row' spacing={0.5} sx={{ flexWrap: 'wrap', gap: 0.5 }}>
+                                {entry.namespaces.map(ns => (
+                                    <Chip key={ns.name} label={ns.name} size='small'
+                                        component={RouterLink}
+                                        to={`${AdminDashboardRoutes.NAMESPACE_ADMIN}/${encodeURIComponent(ns.name)}`}
+                                        clickable />
+                                ))}
+                            </Stack>
+                        </Stack>
+                    )}
+                    {entry.customers.length > 0 && (
+                        <Stack spacing={1} sx={{ minWidth: 150 }}>
+                            <Stack direction='row' spacing={0.5} alignItems='center'>
+                                <BusinessIcon fontSize='small' color='action' />
+                                <Typography variant='subtitle2'>Customers</Typography>
+                            </Stack>
+                            <Stack spacing={0.5}>
+                                {entry.customers.map(cust => {
+                                    const tier = cust?.tier;
+                                    return (
+                                        <Stack key={cust.name} direction='row' spacing={0.5} alignItems='center'>
+                                            <Chip label={cust.name} size='small'
                                                 component={RouterLink}
-                                                to={`${AdminDashboardRoutes.NAMESPACE_ADMIN}/${encodeURIComponent(ns.name)}`}
+                                                to={`${AdminDashboardRoutes.CUSTOMERS}/${encodeURIComponent(cust.name)}`}
                                                 clickable />
-                                        ))}
-                                    </Stack>
-                                </Stack>
-                            )}
-                            {entry.customers.length > 0 && (
-                                <Stack spacing={1} sx={{ minWidth: 150 }}>
-                                    <Stack direction='row' spacing={0.5} alignItems='center'>
-                                        <BusinessIcon fontSize='small' color='action' />
-                                        <Typography variant='subtitle2'>Customers</Typography>
-                                    </Stack>
-                                    <Stack spacing={0.5}>
-                                        {entry.customers.map(cust => {
-                                            const tier = cust?.tier;
-                                            return (
-                                                <Stack key={cust.name} direction='row' spacing={0.5} alignItems='center'>
-                                                    <Chip label={cust.name} size='small'
-                                                        component={RouterLink}
-                                                        to={`${AdminDashboardRoutes.CUSTOMERS}/${encodeURIComponent(cust.name)}`}
-                                                        clickable />
-                                                    {tier && (
-                                                        <Tooltip title={`${tier.capacity} req / ${tier.duration}s (${tier.refillStrategy.toLowerCase()})`}>
-                                                            <Chip label={tier.name} size='small' variant='outlined'
-                                                                color={tier.tierType === 'FREE' ? 'default' : 'primary'} />
-                                                        </Tooltip>
-                                                    )}
-                                                    {cust && !tier && (
-                                                        <Typography variant='caption' color='text.secondary'>no tier</Typography>
-                                                    )}
-                                                </Stack>
-                                            );
-                                        })}
-                                    </Stack>
-                                </Stack>
-                            )}
-                        </Box>
-                        <Divider sx={{ my: 2 }} />
-                        <PublisherDetails publisherInfo={publisherInfo} />
-                    </>
-                )}
+                                            {tier && (
+                                                <Tooltip title={`${tier.capacity} req / ${tier.duration}s (${tier.refillStrategy.toLowerCase()})`}>
+                                                    <Chip label={tier.name} size='small' variant='outlined'
+                                                        color={tier.tierType === 'FREE' ? 'default' : 'primary'} />
+                                                </Tooltip>
+                                            )}
+                                            {cust && !tier && (
+                                                <Typography variant='caption' color='text.secondary'>no tier</Typography>
+                                            )}
+                                        </Stack>
+                                    );
+                                })}
+                            </Stack>
+                        </Stack>
+                    )}
+                </Box>
+                <PublisherDetailsSection provider={user.provider} loginName={user.loginName} />
             </AccordionDetails>
         </Accordion>
     );
@@ -375,169 +286,57 @@ const UserListItem: FunctionComponent<UserListItemProps> = ({
 
 export const PublisherAdmin: FunctionComponent = () => {
     const { publisher: publisherParam } = useParams<{ publisher?: string }>();
-    const { service, handleError: reportError } = useContext(MainContext);
     const navigate = useNavigate();
 
-    const initialSearch = publisherParam ?? '';
-    const [users, setUsers] = useState<UserRelationships[]>([]);
-    const [totalSize, setTotalSize] = useState(0);
-    const [usersLoading, setUsersLoading] = useState(true);
-    const [usersError, setUsersError] = useState<string | null>(null);
-    const [searchText, setSearchText] = useState(initialSearch);
-    const [debouncedSearch, setDebouncedSearch] = useState(initialSearch);
+    const [searchText, setSearchText] = useState(publisherParam ?? '');
     const [roleFilter, setRoleFilter] = useState('');
-    const [hasMore, setHasMore] = useState(false);
-    const [fetchCounter, setFetchCounter] = useState(0);
-    const [expandedUserKey, setExpandedUserKey] = useState<string | undefined>();
     const [filterOpen, setFilterOpen] = useState(false);
-    const [detailLoading, setDetailLoading] = useState(false);
 
-    const debounceTimer = useRef<number>();
+    const debouncedSetSearch = useDebouncedCallback(setSearchText);
+
+    const {
+        data: users,
+        totalSize,
+        isLoading: usersLoading,
+        error: usersError,
+        hasMore,
+        fetchMore,
+        refetch,
+        clearError: clearUsersError,
+    } = usePublisherList({
+        search: searchText,
+        role: roleFilter,
+        pageSize: PAGE_SIZE,
+    });
+
     const filterButtonRef = useRef<HTMLButtonElement>(null);
-    const initialParamHandled = useRef(false);
-    const pageRef = useRef(0);
-    const enableLoadMore = useRef(false);
     const scrollParentRef = useRef<HTMLElement | null>(null);
     const containerRef = useRef<HTMLDivElement>(null);
 
-    const getScrollParent = useCallback(() => {
-        scrollParentRef.current ??= findScrollableAncestor(containerRef.current?.parentElement ?? null);
-        return scrollParentRef.current;
-    }, []);
-
-    const onSearchChange = useCallback((value: string) => {
-        setSearchText(value);
-        clearTimeout(debounceTimer.current);
-        debounceTimer.current = globalThis.setTimeout(() => setDebouncedSearch(value), DEBOUNCE_MS);
-    }, []);
-
-    const onSearchSubmit = useCallback((value: string) => {
-        setSearchText(value);
-        clearTimeout(debounceTimer.current);
-        setDebouncedSearch(value);
-    }, []);
-
-    const handleAccordionToggle = useCallback((userKey: string, loginName: string, isExpanded: boolean) => {
-        if (isExpanded) {
-            setExpandedUserKey(userKey);
-            navigate(`${AdminDashboardRoutes.PUBLISHER_ADMIN}/${encodeURIComponent(loginName)}`, { replace: true });
-        } else {
-            setExpandedUserKey(undefined);
-            navigate(AdminDashboardRoutes.PUBLISHER_ADMIN, { replace: true });
-        }
-    }, [navigate]);
-
-    const handleDetailLoadingChange = useCallback((loading: boolean) => setDetailLoading(loading), []);
-
-    const refresh = useCallback(() => setFetchCounter(c => c + 1), []);
-    const updateContextValue = useCallback(() => ({ handleUpdate: refresh }), [refresh]);
-
-    const handleRoleMutate = useCallback((provider: string, loginName: string, newRole: Role): string | undefined => {
-        let previousRole: string | undefined;
-        setUsers(prev => prev.map(u => {
-            if (u.user.provider === provider && u.user.loginName === loginName) {
-                previousRole = u.user.role;
-                return { ...u, user: { ...u.user, role: newRole === 'none' ? undefined : newRole } };
-            }
-            return u;
-        }));
-        return previousRole;
-    }, []);
-
-    const handleRoleRollback = useCallback((provider: string, loginName: string, previousRole: string | undefined) => {
-        setUsers(prev => prev.map(u =>
-            u.user.provider === provider && u.user.loginName === loginName
-                ? { ...u, user: { ...u.user, role: previousRole } }
-                : u
-        ));
-    }, []);
-
-    useEffect(() => () => clearTimeout(debounceTimer.current), []);
-
-    useEffect(() => {
-        const abortController = new AbortController();
-        enableLoadMore.current = false;
-
-        const fetchUsers = async () => {
-            try {
-                setUsersLoading(true);
-                setUsersError(null);
-                setHasMore(false);
-                pageRef.current = 0;
-                const data = await service.admin.getUsers(abortController, {
-                    search: debouncedSearch || undefined,
-                    role: roleFilter || undefined,
-                    size: PAGE_SIZE,
-                    page: 0,
-                });
-                const content = data.content ?? [];
-                const total = data.page?.totalElements ?? 0;
-                setUsers(content);
-                setTotalSize(total);
-                setHasMore(content.length < total);
-                enableLoadMore.current = true;
-            } catch (err) {
-                if (!abortController.signal.aborted) {
-                    reportError(err as Error | Partial<ErrorResponse>);
-                    setUsersError(formatError(err as Error | Partial<ErrorResponse>));
-                }
-            } finally {
-                if (!abortController.signal.aborted) setUsersLoading(false);
-            }
-        };
-
-        void fetchUsers();
-        return () => abortController.abort();
-    }, [debouncedSearch, roleFilter, fetchCounter, service, reportError]);
-
-    const loadMore = useCallback(async () => {
-        if (!enableLoadMore.current) return;
-        enableLoadMore.current = false;
-        const nextPage = ++pageRef.current;
-
-        try {
-            const data = await service.admin.getUsers(new AbortController(), {
-                search: debouncedSearch || undefined,
-                role: roleFilter || undefined,
-                size: PAGE_SIZE,
-                page: nextPage,
-            });
-            const content = data.content ?? [];
-            const total = data.page?.totalElements ?? 0;
-            setUsers(prev => {
-                const updated = [...prev, ...content];
-                setHasMore(updated.length < total && content.length > 0);
-                return updated;
-            });
-            setTotalSize(total);
-        } catch (err) {
-            reportError(err as Error | Partial<ErrorResponse>);
-            setUsersError(formatError(err as Error | Partial<ErrorResponse>));
-        } finally {
-            enableLoadMore.current = true;
-        }
-    }, [debouncedSearch, roleFilter, service, reportError]);
-
-    // Collapse when expanded user leaves the result set
-    useEffect(() => {
-        if (expandedUserKey && !users.some(e => getUserKey(e) === expandedUserKey)) {
-            setExpandedUserKey(undefined);
-            navigate(AdminDashboardRoutes.PUBLISHER_ADMIN, { replace: true });
-        }
-    }, [expandedUserKey, users, navigate]);
-
-    // Auto-expand user from URL param on initial load
-    useEffect(() => {
-        if (!publisherParam || initialParamHandled.current) return;
-        const matched = users.find(e => e.user.loginName === publisherParam);
-        if (matched) {
-            setExpandedUserKey(getUserKey(matched));
-            initialParamHandled.current = true;
-        }
+    const expandedUserKey = useMemo(() => {
+        if (!publisherParam) return undefined;
+        const matched = users.find(u => u.user.loginName === publisherParam);
+        return matched ? getUserKey(matched) : undefined;
     }, [publisherParam, users]);
 
+    const updateContextValue = useMemo(() => ({
+        handleUpdate: refetch,
+    }), [refetch]);
+
+    const getScrollParent = () => {
+        scrollParentRef.current ??= findScrollableAncestor(containerRef.current?.parentElement ?? null);
+        return scrollParentRef.current;
+    };
+
+    const handleAccordionToggle = (loginName: string, isExpanded: boolean) => {
+        const target = isExpanded
+            ? `${AdminDashboardRoutes.PUBLISHER_ADMIN}/${encodeURIComponent(loginName)}`
+            : AdminDashboardRoutes.PUBLISHER_ADMIN;
+        navigate(target, { replace: true });
+    };
+
     return (
-        <UpdateContext.Provider value={updateContextValue()}>
+        <UpdateContext.Provider value={updateContextValue}>
             <Box ref={containerRef}>
                 <SearchListContainer
                     searchContainer={[
@@ -545,12 +344,11 @@ export const PublisherAdmin: FunctionComponent = () => {
                             key='publisher-admin-search'
                             placeholder='Search by login or display name...'
                             value={searchText}
-                            onSubmit={onSearchSubmit}
-                            onChange={onSearchChange}
+                            onChange={debouncedSetSearch}
                         />
                     ]}
                     listContainer={null}
-                    loading={usersLoading || detailLoading}
+                    loading={usersLoading}
                 />
                 <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <Stack direction='row' alignItems='center' justifyContent='space-between'>
@@ -573,7 +371,7 @@ export const PublisherAdmin: FunctionComponent = () => {
                         onRoleChange={setRoleFilter}
                     />
 
-                    {usersError && <Alert severity='error' onClose={() => setUsersError(null)}>{usersError}</Alert>}
+                    {usersError && <Alert severity='error' onClose={clearUsersError}>{usersError}</Alert>}
 
                     {!usersLoading && !usersError && users.length === 0 && (
                         <Paper elevation={0} sx={{ p: 3, textAlign: 'center' }}>
@@ -583,7 +381,7 @@ export const PublisherAdmin: FunctionComponent = () => {
 
                     {!usersLoading && users.length > 0 && (
                         <InfiniteScroll
-                            loadMore={loadMore}
+                            loadMore={fetchMore}
                             hasMore={hasMore}
                             threshold={200}
                             useWindow={false}
@@ -603,9 +401,6 @@ export const PublisherAdmin: FunctionComponent = () => {
                                         index={index}
                                         expanded={expandedUserKey === getUserKey(entry)}
                                         onToggle={handleAccordionToggle}
-                                        onLoadingChange={handleDetailLoadingChange}
-                                        onRoleMutate={handleRoleMutate}
-                                        onRoleRollback={handleRoleRollback}
                                     />
                                 ))}
                             </Paper>
