@@ -30,7 +30,7 @@ import org.eclipse.openvsx.json.PersistedLogJson;
 import org.eclipse.openvsx.json.ResultJson;
 import org.eclipse.openvsx.json.StatsJson;
 import org.eclipse.openvsx.json.TargetPlatformVersionJson;
-import org.eclipse.openvsx.json.UserAdminJson;
+import org.eclipse.openvsx.json.UserRelationshipsJson;
 import org.eclipse.openvsx.json.UserPublishInfoJson;
 import org.eclipse.openvsx.repositories.RepositoryService;
 import org.eclipse.openvsx.search.SearchUtilService;
@@ -168,7 +168,7 @@ public class AdminAPI {
         path = "/admin/users",
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    public ResponseEntity<Page<UserAdminJson>> getUsers(
+    public ResponseEntity<Page<UserRelationshipsJson>> getUsers(
             Pageable pageable,
             @RequestParam(name = "search", required = false) String search,
             @RequestParam(name = "role", required = false) String role
