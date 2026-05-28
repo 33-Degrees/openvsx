@@ -26,7 +26,7 @@ export const PublisherDetails: FunctionComponent<PublisherDetailsProps> = props 
         <Box mt={2}>
             <Typography variant='h5'>Access Tokens</Typography>
             <Typography variant='body1'>
-                {props.publisherInfo.activeAccessTokenNum} active access token{props.publisherInfo.activeAccessTokenNum !== 1 ? 's' : ''}.
+                {props.publisherInfo.activeAccessTokenNum} active access token{props.publisherInfo.activeAccessTokenNum === 1 ? '' : 's'}.
             </Typography>
             {props.publisherInfo.activeAccessTokenNum > 0 && <PublisherRevokeTokensButton publisherInfo={props.publisherInfo}/>}
         </Box>

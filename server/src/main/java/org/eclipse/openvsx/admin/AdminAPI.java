@@ -21,6 +21,17 @@ import org.eclipse.openvsx.LocalRegistryService;
 import org.eclipse.openvsx.entities.AdminStatistics;
 import org.eclipse.openvsx.entities.NamespaceMembership;
 import org.eclipse.openvsx.entities.PersistedLog;
+import org.eclipse.openvsx.json.AdminStatisticsJson;
+import org.eclipse.openvsx.json.ChangeNamespaceJson;
+import org.eclipse.openvsx.json.ExtensionJson;
+import org.eclipse.openvsx.json.NamespaceJson;
+import org.eclipse.openvsx.json.NamespaceMembershipListJson;
+import org.eclipse.openvsx.json.PersistedLogJson;
+import org.eclipse.openvsx.json.ResultJson;
+import org.eclipse.openvsx.json.StatsJson;
+import org.eclipse.openvsx.json.TargetPlatformVersionJson;
+import org.eclipse.openvsx.json.UserRelationshipsJson;
+import org.eclipse.openvsx.json.UserPublishInfoJson;
 import org.eclipse.openvsx.json.*;
 import org.eclipse.openvsx.settings.MutatingOperation;
 import org.eclipse.openvsx.repositories.RepositoryService;
@@ -150,6 +161,24 @@ public class AdminAPI {
             return ResponseEntity.ok(json);
         } catch (ErrorResultException exc) {
             return exc.toResponseEntity(StatsJson.class);
+        }
+    }
+
+    @GetMapping(
+        path = "/users",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    public ResponseEntity<Page<UserRelationshipsJson>> getUsers(
+            Pageable pageable,
+            @RequestParam(name = "search", required = false) String search,
+            @RequestParam(name = "role", required = false) String role
+    ) {
+        try {
+            admins.checkAdminUser();
+            return ResponseEntity.ok(admins.searchUsers(search, role, pageable));
+        } catch (ErrorResultException exc) {
+            var status = exc.getStatus() != null ? exc.getStatus() : HttpStatus.BAD_REQUEST;
+            throw new ResponseStatusException(status);
         }
     }
 
@@ -363,6 +392,29 @@ public class AdminAPI {
             var result = admins.deleteReview(namespace, extension, loginName, provider);
             logs.logAction(adminUser, result);
             return ResponseEntity.ok(result);
+        } catch (ErrorResultException exc) {
+            return exc.toResponseEntity();
+        }
+    }
+
+    @PostMapping(
+        path = "/admin/user/{provider}/{loginName}/role",
+        produces = MediaType.APPLICATION_JSON_VALUE
+    )
+    @MutatingOperation
+    public ResponseEntity<ResultJson> updateUserRole(
+            @PathVariable String provider,
+            @PathVariable String loginName,
+            @RequestParam
+            @Parameter(
+                    description = "The role to assign to the user, or 'none' to remove their role",
+                    schema = @Schema(allowableValues = {"admin", "privileged", "none"})
+            )
+            String role
+    ) {
+        try {
+            var adminUser = admins.checkAdminUser();
+            return ResponseEntity.ok(admins.updateUserRole(provider, loginName, role, adminUser));
         } catch (ErrorResultException exc) {
             return exc.toResponseEntity();
         }

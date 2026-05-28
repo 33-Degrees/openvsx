@@ -16,7 +16,7 @@ import {
     FilesResponse, FileDecisionCountsJson, ScanDecisionRequest, ScanDecisionResponse,
     FileDecisionRequest, FileDecisionResponse, FileDecisionDeleteRequest, FileDecisionDeleteResponse,
     Tier, TierList, Customer, CustomerList, UsageStatsList, LogPageableList, CustomerMembershipList, RateLimitToken,
-    Settings,
+    AdminUsersResult, Settings
 } from './extension-registry-types';
 import { createAbsoluteURL, addQuery } from './utils';
 import { sendRequest, ErrorResponse } from './server-request';
@@ -224,7 +224,7 @@ export class ExtensionRegistryService {
             abortController,
             method: 'POST',
             credentials: true,
-            endpoint: createAbsoluteURL([this.serverUrl, 'admin', 'extension', extension.namespace, extension.name, 'review', user.provider || 'github', user.loginName, 'delete']),
+            endpoint: createAbsoluteURL([this.serverUrl, 'admin', 'extension', extension.namespace, extension.name, 'review', user.provider!, user.loginName, 'delete']),
             headers
         });
     }
@@ -508,6 +508,13 @@ export interface AdminService {
     deleteNamespace(abortController: AbortController, namespace: { name: string }): Promise<Readonly<SuccessResult | ErrorResult>>
     changeNamespace(abortController: AbortController, req: {oldNamespace: string, newNamespace: string, removeOldNamespace: boolean, mergeIfNewNamespaceAlreadyExists: boolean}): Promise<Readonly<SuccessResult | ErrorResult>>
     getPublisherInfo(abortController: AbortController, provider: string, login: string): Promise<Readonly<PublisherInfo>>
+    getUsers(abortController: AbortController, params?: {
+        search?: string;
+        role?: string;
+        page?: number;
+        size?: number;
+    }): Promise<Readonly<AdminUsersResult>>
+    updateUserRole(abortController: AbortController, provider: string, login: string, role: 'admin' | 'privileged' | 'none'): Promise<Readonly<SuccessResult | ErrorResult>>
     revokePublisherContributions(abortController: AbortController, provider: string, login: string): Promise<Readonly<SuccessResult | ErrorResult>>
     revokeAccessTokens(abortController: AbortController, provider: string, login: string): Promise<Readonly<SuccessResult | ErrorResult>>
     getAllScans(abortController: AbortController, params?: { size?: number; offset?: number; status?: string | string[]; publisher?: string; namespace?: string; name?: string; validationType?: string[]; threatScannerName?: string[]; dateStartedFrom?: string; dateStartedTo?: string; enforcement?: 'enforced' | 'notEnforced' | 'all' }): Promise<Readonly<ScanResultsResponse>>
@@ -647,6 +654,54 @@ export class AdminServiceImpl implements AdminService {
             abortController,
             endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'publisher', provider, login]),
             credentials: true
+        });
+    }
+
+    async getUsers(abortController: AbortController, params?: {
+        search?: string;
+        role?: string;
+        page?: number;
+        size?: number;
+    }): Promise<Readonly<AdminUsersResult>> {
+        const query: { key: string, value: string | number }[] = [];
+        if (params) {
+            if (params.search) {
+                query.push({ key: 'search', value: params.search });
+            }
+            if (params.role) {
+                query.push({ key: 'role', value: params.role });
+            }
+            if (params.page !== undefined) {
+                query.push({ key: 'page', value: params.page });
+            }
+            if (params.size !== undefined) {
+                query.push({ key: 'size', value: params.size });
+            }
+        }
+
+        return sendRequest({
+            abortController,
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'users'], query)
+        });
+    }
+
+    async updateUserRole(abortController: AbortController, provider: string, login: string, role: 'admin' | 'privileged' | 'none'): Promise<Readonly<SuccessResult | ErrorResult>> {
+        const csrfResponse = await this.registry.getCsrfToken(abortController);
+        const headers: Record<string, string> = {};
+        if (!isError(csrfResponse)) {
+            const csrfToken = csrfResponse as CsrfTokenJson;
+            headers[csrfToken.header] = csrfToken.value;
+        }
+
+        const query = [{ key: 'role', value: role }];
+
+        return sendRequest({
+            abortController,
+            method: 'POST',
+            credentials: true,
+            endpoint: createAbsoluteURL([this.registry.serverUrl, 'admin', 'user', provider, login, 'role'], query),
+            headers
         });
     }
 
