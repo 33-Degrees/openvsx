@@ -20,6 +20,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import org.apache.commons.lang3.StringUtils;
 import org.eclipse.openvsx.entities.SemanticVersion;
+import org.eclipse.openvsx.settings.MutatingOperation;
 import org.eclipse.openvsx.json.*;
 import org.eclipse.openvsx.search.ISearchService;
 import org.eclipse.openvsx.search.SortBy;
@@ -95,7 +96,7 @@ public class RegistryAPI {
         for (var registry : getRegistries()) {
             try {
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().mustRevalidate())
                         .body(registry.getNamespace(namespace));
             } catch (NotFoundException exc) {
                 // Try the next registry
@@ -103,10 +104,7 @@ public class RegistryAPI {
         }
 
         var json = NamespaceJson.error("Namespace not found: " + namespace);
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -139,10 +137,7 @@ public class RegistryAPI {
             return ResponseEntity.ok(local.verifyToken(namespace, token));
         } catch (NotFoundException exc) {
             var json = ResultJson.error("Namespace not found: " + namespace);
-            return ResponseEntity
-                    .status(HttpStatus.NOT_FOUND)
-                    .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                    .body(json);
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
         } catch (ErrorResultException exc) {
             return exc.toResponseEntity(ResultJson.class);
         }
@@ -170,17 +165,15 @@ public class RegistryAPI {
         for (var registry : getRegistries()) {
             try {
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        // do not cache to avoid stale data
+                        .cacheControl(CacheControl.noCache().cachePublic())
                         .body(registry.getNamespaceDetails(namespace));
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = NamespaceDetailsJson.error(namespaceNotFoundMessage(namespace));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     private String extensionNotFoundMessage(String extension) {
@@ -231,10 +224,7 @@ public class RegistryAPI {
             }
         }
 
-        return ResponseEntity
-                .notFound()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .build();
+        return ResponseEntity.notFound().build();
     }
 
     @GetMapping(
@@ -261,17 +251,15 @@ public class RegistryAPI {
         for (var registry : getRegistries()) {
             try {
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        // do not cache the response, avoid stale data
+                        .cacheControl(CacheControl.noCache().cachePublic())
                         .body(registry.getExtension(namespace, extension, null));
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = ExtensionJson.error(extensionNotFoundMessage(NamingUtil.toExtensionId(namespace, extension)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -311,17 +299,15 @@ public class RegistryAPI {
         for (var registry : getRegistries()) {
             try {
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        // do not cache the response, avoid stale data
+                        .cacheControl(CacheControl.noCache().cachePublic())
                         .body(registry.getExtension(namespace, extension, targetPlatform.toString()));
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = ExtensionJson.error(extensionNotFoundMessage(NamingUtil.toLogFormat(namespace, extension, targetPlatform.toString(), null)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -349,18 +335,21 @@ public class RegistryAPI {
     ) {
         for (var registry : getRegistries()) {
             try {
-                return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
-                        .body(registry.getExtension(namespace, extension, null, version));
+                var result = registry.getExtension(namespace, extension, null, version);
+                var response = ResponseEntity.ok();
+                if (VersionAlias.isAlias(version)) {
+                    // if it's a version alias, do not cache the response, avoid stale data
+                    response = response.cacheControl(CacheControl.noCache().cachePublic());
+                } else {
+                    response = response.cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic());
+                }
+                return response.body(result);
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = ExtensionJson.error(extensionNotFoundMessage(NamingUtil.toLogFormat(namespace, extension, version)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -401,18 +390,21 @@ public class RegistryAPI {
     ) {
         for (var registry : getRegistries()) {
             try {
-                return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
-                        .body(registry.getExtension(namespace, extension, targetPlatform, version));
+                var result = registry.getExtension(namespace, extension, targetPlatform, version);
+                var response = ResponseEntity.ok();
+                if (VersionAlias.isAlias(version)) {
+                    // if it's a version alias, do not cache the response, avoid stale data
+                    response = response.cacheControl(CacheControl.noCache().cachePublic());
+                } else {
+                    response = response.cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic());
+                }
+                return response.body(result);
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = ExtensionJson.error(extensionNotFoundMessage(NamingUtil.toLogFormat(namespace, extension, targetPlatform, version)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -499,18 +491,17 @@ public class RegistryAPI {
         }
         for (var registry : getRegistries()) {
             try {
+                // allow to cache the response for upto 5 min and force clients to revalidate
+                // as the response is not yet cached internally and will require DB access
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().mustRevalidate())
                         .body(registry.getVersions(namespace, extension, targetPlatform, size, offset));
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = VersionsJson.error(extensionNotFoundMessage(NamingUtil.toLogFormat(namespace, extension, targetPlatform)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -597,18 +588,17 @@ public class RegistryAPI {
         }
         for (var registry : getRegistries()) {
             try {
+                // allow to cache the response for upto 5 min and force clients to revalidate
+                // as the response is not yet cached internally and will require DB access
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().mustRevalidate())
                         .body(registry.getVersionReferences(namespace, extension, targetPlatform, size, offset));
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = VersionReferencesJson.error(extensionNotFoundMessage(NamingUtil.toLogFormat(namespace, extension, targetPlatform)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping("/api/{namespace}/{extension}/{version:" + VERSION_PATH_PARAM_REGEX + "}/file/**")
@@ -651,10 +641,7 @@ public class RegistryAPI {
             }
         }
 
-        return ResponseEntity
-                .notFound()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .build();
+        return ResponseEntity.notFound().build();
     }
 
     @GetMapping("/api/{namespace}/{extension}/{targetPlatform:" + TargetPlatform.NAMES_PATH_PARAM_REGEX + "}/{version:" + VERSION_PATH_PARAM_REGEX + "}/file/**")
@@ -710,10 +697,7 @@ public class RegistryAPI {
             }
         }
 
-        return ResponseEntity
-                .notFound()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .build();
+        return ResponseEntity.notFound().build();
     }
 
     @GetMapping(
@@ -740,17 +724,15 @@ public class RegistryAPI {
         for (var registry : getRegistries()) {
             try {
                 return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        // do not cache to avoid stale data and show reviews immediately
+                        .cacheControl(CacheControl.noCache().cachePublic())
                         .body(registry.getReviews(namespace, extension));
             } catch (NotFoundException exc) {
                 // Try the next registry
             }
         }
         var json = ReviewListJson.error(extensionNotFoundMessage(NamingUtil.toExtensionId(namespace, extension)));
-        return ResponseEntity
-                .status(HttpStatus.NOT_FOUND)
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .body(json);
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(json);
     }
 
     @GetMapping(
@@ -847,7 +829,8 @@ public class RegistryAPI {
         result.setTotalSize(resultSize);
         result.setExtensions(resultExtensions);
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                // do not cache to avoid stale data, elasticsearch in general is fast
+                .cacheControl(CacheControl.noCache().cachePublic().mustRevalidate())
                 .body(result);
     }
 
@@ -977,7 +960,8 @@ public class RegistryAPI {
         result.setTotalSize(resultSize);
         result.setExtensions(resultExtensions);
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                // cache the response for upto 5 min and force clients to revalidate
+                .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().mustRevalidate())
                 .body(result);
     }
 
@@ -1090,7 +1074,8 @@ public class RegistryAPI {
         result.setOffset(resultOffset);
         result.setExtensions(resultExtensions);
         return ResponseEntity.ok()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                // cache the response for upto 5 min and force client to revalidate
+                .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().mustRevalidate())
                 .body(result);
     }
 
@@ -1137,6 +1122,7 @@ public class RegistryAPI {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     @Operation(summary = "Create a namespace")
+    @MutatingOperation
     @ApiResponse(
         responseCode = "201",
         description = "Successfully created the namespace",
@@ -1197,6 +1183,7 @@ public class RegistryAPI {
             required = true
         )
     )
+    @MutatingOperation
     @ApiResponse(
         responseCode = "201",
         description = "Successfully created the namespace",
@@ -1264,6 +1251,7 @@ public class RegistryAPI {
             required = true
         )
     )
+    @MutatingOperation
     @ApiResponse(
         responseCode = "201",
         description = "Successfully published the extension",
@@ -1311,6 +1299,7 @@ public class RegistryAPI {
             required = true
         )
     )
+    @MutatingOperation
     @ApiResponse(
         responseCode = "201",
         description = "Successfully published the extension",
@@ -1357,6 +1346,7 @@ public class RegistryAPI {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     @Operation(hidden = true)
+    @MutatingOperation
     public ResponseEntity<ResultJson> postReview(
             @RequestBody(required = false) ReviewJson review,
             @PathVariable String namespace,
@@ -1391,6 +1381,7 @@ public class RegistryAPI {
         produces = MediaType.APPLICATION_JSON_VALUE
     )
     @Operation(hidden = true)
+    @MutatingOperation
     public ResponseEntity<ResultJson> deleteReview(@PathVariable String namespace, @PathVariable String extension) {
         var json = local.deleteReview(namespace, extension);
         if (json.getError() == null) {
@@ -1430,10 +1421,7 @@ public class RegistryAPI {
             }
         }
 
-        return ResponseEntity
-                .notFound()
-                .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic().mustRevalidate())
-                .build();
+        return ResponseEntity.notFound().build();
     }
 
     @GetMapping(path = "/api/version", produces = MediaType.APPLICATION_JSON_VALUE)
@@ -1450,7 +1438,7 @@ public class RegistryAPI {
     public ResponseEntity<RegistryVersionJson> getServerVersion() {
         try {
             return ResponseEntity.ok()
-                        .cacheControl(CacheControl.maxAge(10, TimeUnit.MINUTES).cachePublic())
+                        .cacheControl(CacheControl.maxAge(5, TimeUnit.MINUTES).cachePublic().mustRevalidate())
                         .body(local.getRegistryVersion());
         } catch (ErrorResultException exc) {
             return exc.toResponseEntity(RegistryVersionJson.class);
