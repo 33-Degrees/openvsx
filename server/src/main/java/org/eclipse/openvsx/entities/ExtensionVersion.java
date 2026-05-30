@@ -43,6 +43,10 @@ public class ExtensionVersion implements Serializable {
         EXTENDED
     }
 
+    public enum State {
+        ACTIVE, INACTIVE, DELETED
+    }
+
     @Id
     @GeneratedValue(generator = "extensionVersionSeq")
     @SequenceGenerator(name = "extensionVersionSeq", sequenceName = "extension_version_seq")
@@ -75,7 +79,19 @@ public class ExtensionVersion implements Serializable {
     @ManyToOne
     private PersonalAccessToken publishedWith;
 
+    /**
+     * Legacy persisted mirror of {@link #state} kept for compatibility with active-based queries.
+     *
+     * @deprecated Use {@link #getState()} / {@link #setState(State)}. This field is planned for
+     *             removal once repositories and SQL queries fully migrate to state-based filtering.
+     */
+    @Deprecated(forRemoval = true)
     private boolean active;
+
+    @Enumerated(EnumType.STRING)
+    private State state = State.ACTIVE;
+
+    private LocalDateTime lastUpdated = TimeUtil.getCurrentUTC();
 
     private boolean potentiallyMalicious;
 
@@ -313,12 +329,41 @@ public class ExtensionVersion implements Serializable {
         this.publishedWith = publishedWith;
     }
 
+    /**
+     * @deprecated Use {@code getState() == State.ACTIVE}.
+     */
+    @Deprecated(forRemoval = true)
     public boolean isActive() {
-        return active;
+        return state == State.ACTIVE;
     }
 
+    /**
+     * @deprecated Use {@link #setState(State)} with {@link State#ACTIVE} or {@link State#INACTIVE}.
+     */
+    @Deprecated(forRemoval = true)
     public void setActive(boolean active) {
-        this.active = active;
+        setState(active ? State.ACTIVE : State.INACTIVE);
+    }
+
+    public State getState() {
+        return state;
+    }
+
+    public void setState(State state) {
+        if (this.state == State.DELETED && state != State.DELETED) {
+            throw new IllegalStateException("Cannot transition away from DELETED state");
+        }
+        this.active = state == State.ACTIVE;
+        this.state = state;
+        this.lastUpdated = TimeUtil.getCurrentUTC();
+    }
+
+    public LocalDateTime getLastUpdated() {
+        return lastUpdated;
+    }
+
+    public void setLastUpdated(LocalDateTime lastUpdated) {
+        this.lastUpdated = lastUpdated;
     }
 
     public boolean isPotentiallyMalicious() {

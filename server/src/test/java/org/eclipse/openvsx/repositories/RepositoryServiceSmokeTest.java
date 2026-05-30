@@ -192,11 +192,15 @@ class RepositoryServiceSmokeTest {
                 () -> repositories.findUsersByLoginNameStartingWith("loginNameStart", 1),
                 () -> repositories.findVersion("version", "targetPlatform", extension),
                 () -> repositories.findVersion("version", "targetPlatform", "extensionName", "namespace"),
+                () -> repositories.findVersionIncludingDeleted("version", "targetPlatform", extension),
                 () -> repositories.findVersions(extension),
+                () -> repositories.findVersionIncludingDeleted("version", "targetPlatform", "extensionName", "namespace"),
                 () -> repositories.findVersionsByAccessToken(personalAccessToken, true),
                 () -> repositories.getMaxExtensionDownloadCount(),
                 () -> repositories.getOldestExtensionTimestamp(),
+                () -> repositories.countAllVersions("namespaceName", "extensionName"),
                 () -> repositories.findExtensions(LONG_LIST),
+                () -> repositories.findVersionIncludingDeleted(userData, "version", "targetPlatform", "extensionName", "namespace"),
                 () -> repositories.findExtensions(userData),
                 () -> repositories.findFilesByType(List.of(extVersion), STRING_LIST),
                 () -> repositories.countVersions("namespaceName", "extensionName"),
@@ -372,6 +376,7 @@ class RepositoryServiceSmokeTest {
                 () -> repositories.hasScanCheckResult(1L, "SECRET_SCANNING"),
                 () -> repositories.findScanCheckResults(scan),
                 () -> repositories.findScanCheckResultsByScanId(1L),
+                () -> repositories.findChanges(NOW.minusYears(1), NOW.plusYears(1), 10, 0),
                 // Extension version lookup including inactive
                 () -> repositories.findExtensionVersionIncludingInactive(namespace.getName(), extension.getName(), extVersion.getTargetPlatform(), extVersion.getVersion()),
                 // Rate limit tests

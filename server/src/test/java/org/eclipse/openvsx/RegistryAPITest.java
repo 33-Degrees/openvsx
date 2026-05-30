@@ -1701,6 +1701,17 @@ class RegistryAPITest {
     }
 
     @Test
+    void testPublishDeletedExtensionVersion() throws Exception {
+        mockForPublish("existing-inactive");
+        var bytes = createExtensionPackage("bar", "1.0.0", null);
+        mockMvc.perform(post("/api/-/publish?token={token}", "my_token")
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .content(bytes))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().json(errorJson("Extension foo.bar 1.0.0 is already published, but currently isn't active and therefore not visible.")));
+    }
+
+    @Test
     void testPublishSameVersionDifferentTargetPlatformPreRelease() throws Exception {
         var extVersion = mockExtension(TargetPlatform.NAME_WIN32_X64);
         extVersion.setVersion("1.0.0");
@@ -1903,6 +1914,157 @@ class RegistryAPITest {
                 .andExpect(content().json(errorJson("You have not submitted any review yet.")));
     }
 
+
+    @Test
+    void testGetChanges() throws Exception {
+        var extVersion = mockExtensionVersionForChanges();
+        Mockito.when(repositories.findChanges(null, null, 100, 0))
+                .thenReturn(new PageImpl<>(List.of(extVersion), Pageable.unpaged(), 1));
+
+        mockMvc.perform(get("/api/-/changes"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> {
+                    var entry = new ChangeEntryJson();
+                    entry.setNamespace("foo");
+                    entry.setName("bar");
+                    entry.setVersion("1.0.0");
+                    entry.setTargetPlatform(TargetPlatform.NAME_UNIVERSAL);
+                    entry.setState("ACTIVE");
+                    entry.setTimestamp("2000-01-01T10:00Z");
+                    entry.setLastUpdated("2000-01-01T10:00Z");
+                    c.setOffset(0);
+                    c.setTotalSize(1);
+                    c.setChanges(List.of(entry));
+                })));
+    }
+
+    @Test
+    void testGetChangesEmpty() throws Exception {
+        Mockito.when(repositories.findChanges(null, null, 100, 0))
+                .thenReturn(new PageImpl<>(Collections.emptyList(), Pageable.unpaged(), 0));
+
+        mockMvc.perform(get("/api/-/changes"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> {
+                    c.setOffset(0);
+                    c.setTotalSize(0);
+                    c.setChanges(Collections.emptyList());
+                })));
+    }
+
+    @Test
+    void testGetChangesInactiveVersion() throws Exception {
+        var extVersion = mockExtensionVersionForChanges();
+        extVersion.setActive(false);
+        extVersion.setState(ExtensionVersion.State.INACTIVE);
+        Mockito.when(repositories.findChanges(null, null, 100, 0))
+                .thenReturn(new PageImpl<>(List.of(extVersion), Pageable.unpaged(), 1));
+
+        mockMvc.perform(get("/api/-/changes"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> {
+                    var entry = new ChangeEntryJson();
+                    entry.setState("INACTIVE");
+                    c.setTotalSize(1);
+                    c.setChanges(List.of(entry));
+                })));
+    }
+
+    @Test
+    void testGetChangesWithPagination() throws Exception {
+        var extVersion = mockExtensionVersionForChanges();
+        Mockito.when(repositories.findChanges(null, null, 10, 5))
+                .thenReturn(new PageImpl<>(List.of(extVersion), Pageable.unpaged(), 20));
+
+        mockMvc.perform(get("/api/-/changes").param("size", "10").param("offset", "5"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> {
+                    c.setOffset(5);
+                    c.setTotalSize(20);
+                })));
+    }
+
+    @Test
+    void testGetChangesWithTimeFilter() throws Exception {
+        var extVersion = mockExtensionVersionForChanges();
+        var since = LocalDateTime.parse("2024-01-01T00:00:00");
+        var before = LocalDateTime.parse("2024-12-31T23:59:59");
+        Mockito.when(repositories.findChanges(since, before, 100, 0))
+                .thenReturn(new PageImpl<>(List.of(extVersion), Pageable.unpaged(), 1));
+
+        mockMvc.perform(get("/api/-/changes")
+                        .param("since", "2024-01-01T00:00:00Z")
+                        .param("until", "2024-12-31T23:59:59Z"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> {
+                    c.setTotalSize(1);
+                })));
+    }
+
+    @Test
+    void testGetChangesZeroSize() throws Exception {
+        Mockito.when(repositories.findChanges(null, null, 0, 0))
+                .thenReturn(new PageImpl<>(Collections.emptyList(), Pageable.unpaged(), 5));
+
+        mockMvc.perform(get("/api/-/changes").param("size", "0"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> {
+                    c.setTotalSize(5);
+                    c.setChanges(Collections.emptyList());
+                })));
+    }
+
+    @Test
+    void testGetChangesOnlySince() throws Exception {
+        var extVersion = mockExtensionVersionForChanges();
+        var since = LocalDateTime.parse("2024-01-01T00:00:00");
+        Mockito.when(repositories.findChanges(since, null, 100, 0))
+                .thenReturn(new PageImpl<>(List.of(extVersion), Pageable.unpaged(), 1));
+
+        mockMvc.perform(get("/api/-/changes").param("since", "2024-01-01T00:00:00Z"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> c.setTotalSize(1))));
+    }
+
+    @Test
+    void testGetChangesOnlyUntil() throws Exception {
+        var extVersion = mockExtensionVersionForChanges();
+        var before = LocalDateTime.parse("2024-12-31T23:59:59");
+        Mockito.when(repositories.findChanges(null, before, 100, 0))
+                .thenReturn(new PageImpl<>(List.of(extVersion), Pageable.unpaged(), 1));
+
+        mockMvc.perform(get("/api/-/changes").param("until", "2024-12-31T23:59:59Z"))
+                .andExpect(status().isOk())
+                .andExpect(content().json(changesJson(c -> c.setTotalSize(1))));
+    }
+
+    @Test
+    void testGetChangesNegativeSize() throws Exception {
+        mockMvc.perform(get("/api/-/changes").param("size", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().json(errorJson("The parameter 'size' must not be negative.")));
+    }
+
+    @Test
+    void testGetChangesNegativeOffset() throws Exception {
+        mockMvc.perform(get("/api/-/changes").param("offset", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().json(errorJson("The parameter 'offset' must not be negative.")));
+    }
+
+    @Test
+    void testGetChangesInvalidSince() throws Exception {
+        mockMvc.perform(get("/api/-/changes").param("since", "not-a-date"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().json(errorJson("Invalid 'since' parameter: not-a-date")));
+    }
+
+    @Test
+    void testGetChangesInvalidUntil() throws Exception {
+        mockMvc.perform(get("/api/-/changes").param("until", "not-a-date"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().json(errorJson("Invalid 'until' parameter: not-a-date")));
+    }
 
     //---------- UTILITY ----------//
 
@@ -2351,16 +2513,20 @@ class RegistryAPITest {
         namespace.setName("foo");
         Mockito.when(repositories.findNamespace("foo"))
                 .thenReturn(namespace);
-        if (mode.equals("existing")) {
+        if (mode.equals("existing") || mode.equals("existing-inactive")) {
             var extension = new Extension();
             extension.setName("bar");
             var extVersion = new ExtensionVersion();
             extVersion.setTargetPlatform(TargetPlatform.NAME_UNIVERSAL);
             extVersion.setVersion("1.0.0");
-            extVersion.setActive(true);
+            if (mode.equals("existing-inactive")) {
+                extVersion.setState(ExtensionVersion.State.DELETED);
+            } else {
+                extVersion.setActive(true);
+            }
             Mockito.when(repositories.findExtension("bar", namespace))
                     .thenReturn(extension);
-            Mockito.when(repositories.findVersion("1.0.0", TargetPlatform.NAME_UNIVERSAL, extension))
+                Mockito.when(repositories.findVersionIncludingDeleted("1.0.0", TargetPlatform.NAME_UNIVERSAL, extension))
                     .thenReturn(extVersion);
         }
         Mockito.when(repositories.countActiveReviews(any(Extension.class)))
@@ -2385,7 +2551,7 @@ class RegistryAPITest {
             // Mock findMemberships(user) for similarity check
             Mockito.when(repositories.findMemberships(token.getUser()))
                     .thenReturn(Streamable.of(ownerMem));
-        } else if (mode.equals("contributor") || mode.equals("sole-contributor") || mode.equals("existing")) {
+        } else if (mode.equals("contributor") || mode.equals("sole-contributor") || mode.equals("existing") || mode.equals("existing-inactive")) {
             Mockito.when(repositories.canPublishInNamespace(token.getUser(), namespace))
                     .thenReturn(true);
             Mockito.when(repositories.isVerified(namespace, token.getUser()))
@@ -2473,6 +2639,29 @@ class RegistryAPITest {
 
     private String successJson(String message) throws JsonProcessingException {
         var json = ResultJson.success(message);
+        return new ObjectMapper().writeValueAsString(json);
+    }
+
+    private ExtensionVersion mockExtensionVersionForChanges() {
+        var namespace = new Namespace();
+        namespace.setName("foo");
+        var extension = new Extension();
+        extension.setName("bar");
+        extension.setNamespace(namespace);
+        var extVersion = new ExtensionVersion();
+        extVersion.setVersion("1.0.0");
+        extVersion.setTargetPlatform(TargetPlatform.NAME_UNIVERSAL);
+        extVersion.setTimestamp(LocalDateTime.parse("2000-01-01T10:00"));
+        extVersion.setActive(true);
+        extVersion.setState(ExtensionVersion.State.ACTIVE);
+        extVersion.setLastUpdated(LocalDateTime.parse("2000-01-01T10:00"));
+        extVersion.setExtension(extension);
+        return extVersion;
+    }
+
+    private String changesJson(Consumer<ChangesResultJson> content) throws JsonProcessingException {
+        var json = new ChangesResultJson();
+        content.accept(json);
         return new ObjectMapper().writeValueAsString(json);
     }
 
